@@ -11,20 +11,28 @@ from app.i18n import t
 _FULL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 async def run_daily_check(conn, settings, bot: Bot, now_date: str | None = None) -> int:
+    """Broadcast medicine alerts to the admin AND every approved family member.
+
+    Each recipient gets the alerts in their own language. One failed send
+    must not block the remaining alerts or recipients.
+    """
     today = now_date or datetime.date.today().isoformat()
-    row = conn.execute("SELECT lang FROM allowed_users WHERE telegram_id=?",
-                       (settings.admin_telegram_id,)).fetchone()
-    lang = row["lang"] if row and row["lang"] else "pl"
+    recipients = [settings.admin_telegram_id]
+    recipients += [r["telegram_id"] for r in conn.execute(
+        "SELECT telegram_id FROM allowed_users WHERE role='member' AND telegram_id != ?",
+        (settings.admin_telegram_id,)).fetchall()]
     sent = 0
     for a in evaluate(conn, today):
         med = conn.execute("SELECT * FROM medicines WHERE id=?", (a.medicine_id,)).fetchone()
-        try:
-            await bot.send_message(settings.admin_telegram_id,
-                                   alert_text(lang, a, dict(med)),
-                                   reply_markup=alert_keyboard(a))
-        except Exception:
-            continue  # one failed send must not block the remaining alerts
-        sent += 1
+        for tg_id in recipients:
+            lang = get_user_lang(conn, tg_id)
+            try:
+                await bot.send_message(tg_id,
+                                       alert_text(lang, a, dict(med)),
+                                       reply_markup=alert_keyboard(a))
+            except Exception:
+                continue  # one failed send must not block the remaining alerts
+            sent += 1
         if a.kind.startswith("low_stock"):
             conn.execute("UPDATE medicines SET low_stock_notified=1 WHERE id=?", (a.medicine_id,))
     conn.commit()

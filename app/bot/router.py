@@ -584,10 +584,6 @@ def build_router(conn: sqlite3.Connection, settings: Settings,
             except Exception:
                 pass
             rows = symptom_matches(conn, [term for term in terms if term])
-            if not is_admin(settings, message.from_user.id):
-                # Expired / unusable medicines are visible to the admin only.
-                today = datetime.date.today().isoformat()
-                rows = [r for r in rows if not _is_unusable(r, today)]
             if not rows:
                 await message.reply(t(lang, "symptom_none"),
                                     reply_markup=main_keyboard(lang))
