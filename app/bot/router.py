@@ -166,23 +166,27 @@ def describe_matches(rows, lang: str) -> str:
     return "\n".join(lines)
 
 
+def _is_unusable(row, today: str) -> bool:
+    """True when the medicine is expired or past its discard-after-opening date."""
+    if row["expiry_date"] and row["expiry_date"] < today:
+        return True
+    if row["opened_at"] and row["discard_after_days"]:
+        try:
+            discard_by = (datetime.date.fromisoformat(row["opened_at"])
+                          + datetime.timedelta(days=int(row["discard_after_days"]))).isoformat()
+        except (ValueError, TypeError):
+            return False
+        return discard_by < today
+    return False
+
+
 def describe_matches_enhanced(rows, lang: str) -> str:
     """Like describe_matches, but appends a warning mark to medicines that
     are expired or past their discard-by date."""
     today = datetime.date.today().isoformat()
     lines = []
     for r in rows:
-        warn = False
-        if r["expiry_date"] and r["expiry_date"] < today:
-            warn = True
-        elif r["opened_at"] and r["discard_after_days"]:
-            try:
-                discard_by = (datetime.date.fromisoformat(r["opened_at"])
-                              + datetime.timedelta(days=int(r["discard_after_days"]))).isoformat()
-            except (ValueError, TypeError):
-                discard_by = None
-            if discard_by and discard_by < today:
-                warn = True
+        warn = _is_unusable(r, today)
         mark = " ⚠️" if warn else ""
         lines.append(f"• {r['name']} — {int(r['quantity'])} {unit_label(lang, r['unit'])}{mark}")
     return "\n".join(lines)
@@ -580,6 +584,10 @@ def build_router(conn: sqlite3.Connection, settings: Settings,
             except Exception:
                 pass
             rows = symptom_matches(conn, [term for term in terms if term])
+            if not is_admin(settings, message.from_user.id):
+                # Expired / unusable medicines are visible to the admin only.
+                today = datetime.date.today().isoformat()
+                rows = [r for r in rows if not _is_unusable(r, today)]
             if not rows:
                 await message.reply(t(lang, "symptom_none"),
                                     reply_markup=main_keyboard(lang))
